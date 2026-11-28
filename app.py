@@ -139,3 +139,81 @@ def api_scan():
 
 @app.route("/dashboard")
 def dashboard():
+    if not session.get("admin"): return redirect("/")
+    opts = "".join([f"<option value='{c}'>{c}</option>" for c in CLASSES])
+    return f"""<!doctype html><html><head><title>{SCHOOL_NAME} Dashboard</title>{CSS}</head><body style="max-width:1100px;margin:auto"><div id="inst"><span><b>Download {SCHOOL_NAME} App</b></span><button onclick="installApp()">Install</button></div><div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px"><div><h2 style="margin:0;color:#38bdf8">{SCHOOL_NAME} ATTENDANCE DASHBOARD</h2><small style="color:#9ca3af">Late Cutoff: 7:30 AM • Departure: Anytime</small></div><div style="display:flex;gap:8px"><a href="/students" class="btn">+ Students & QR</a><a href="/export" class="btn btn-green">Export CSV</a><a href="/logout" class="btn btn-dark">Logout</a></div></div><div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0">Live Records</h3><select id="cf" onchange="load()" style="width:180px;margin:0"><option value="ALL">All 11 Classes</option>{opts}</select></div><div style="overflow-x:auto"><table><thead><tr><th>Date</th><th>ID</th><th>Name</th><th>Class</th><th>Room</th><th>Movement</th><th>Time</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></div></div><footer>Created by <b style="color:#38bdf8">Akolo Hosea</b> • {SCHOOL_NAME}</footer><script>async function load(){{const r=await fetch('/api/logs?c='+encodeURIComponent(cf.value));const d=await r.json();tb.innerHTML=d.map(x=>`<tr><td>${{x.date}}</td><td>${{x.student_id}}</td><td><b>${{x.name}}</b></td><td>${{x.student_class}}</td><td>${{x.scanner_room}}</td><td>${{x.action}}</td><td>${{x.scan_time}}</td><td class='${{x.status}}'>${{x.status}}</td></tr>`).join('')}}load();setInterval(load,2500);</script></body></html>"""
+
+@app.route("/students", methods=["GET","POST"])
+def students():
+    if not session.get("admin"): return redirect("/")
+    msg = ""
+    with db() as c:
+        if request.method == "POST":
+            if "id" in request.form:
+                sid, nm, cl = request.form["id"].strip(), request.form["nm"].strip(), request.form["cl"].strip()
+                if cl in CLASSES:
+                    c.execute("INSERT OR REPLACE INTO students VALUES (?,?,?)", (sid,nm,cl))
+                    qrcode.make(f"{sid}|{nm}|{cl}").save(f"qr_cards/{sid}.png")
+                    msg = f"Saved {nm} ({cl})!"
+            elif "csv_file" in request.files:
+                f = request.files["csv_file"]
+                if f and f.filename.endswith(".csv"):
+                    reader = csv.reader(io.StringIO(f.stream.read().decode("utf-8-sig"), newline=None))
+                    cnt = 0
+                    for row in reader:
+                        if len(row) >= 3:
+                            sid, nm, cl = row.strip(), row.strip(), row.strip().upper()
+                            if sid.lower() != "id" and cl in CLASSES:
+                                c.execute("INSERT OR REPLACE INTO students VALUES (?,?,?)", (sid,nm,cl))
+                                qrcode.make(f"{sid}|{nm}|{cl}").save(f"qr_cards/{sid}.png")
+                                cnt += 1
+                    msg = f"Imported {cnt} students & generated all QR codes!"
+        rows = c.execute("SELECT * FROM students ORDER BY student_class, name").fetchall()
+    opts = "".join([f"<option value='{k}'>{k}</option>" for k in CLASSES])
+    trs = "".join([f"<tr><td>{r['student_id']}</td><td>{r['name']}</td><td>{r['student_class']}</td><td><a class='btn' href='/qr/{r['student_id']}'>Download QR</a></td></tr>" for r in rows])
+    return f"""<!doctype html><html><head><title>{SCHOOL_NAME} Students</title>{CSS}</head><body style="max-width:900px;margin:auto"><div style="display:flex;justify-content:space-between;margin-bottom:14px"><a href="/dashboard" class="btn btn-dark">← Back</a><a href="/download_all_qrs" class="btn btn-green">⬇ Download ALL QRs (ZIP)</a></div>{f"<div class='card' style='border-color:#22c55e;color:#4ade80'><b>{msg}</b></div>" if msg else ""}<div class="card"><h3 style="margin-top:0;color:#4ade80">📂 Bulk Upload 500+ Students (CSV: ID, Name, Class)</h3><form method="POST" enctype="multipart/form-data"><input type="file" name="csv_file" accept=".csv" required><button class="btn-green" style="width:100%">Upload CSV & Generate All QRs</button></form></div><div class="card"><h3 style="margin-top:0">Single Student</h3><form method="POST"><input name="id" placeholder="ID (e.g. YITSS-001)" required><input name="nm" placeholder="Full Name" required><select name="cl">{opts}</select><button style="width:100%">Save & Generate QR</button></form></div><div class="card"><h3>Total Students: {len(rows)}</h3><table><thead><tr><th>ID</th><th>Name</th><th>Class</th><th>QR</th></tr></thead><tbody>{trs}</tbody></table></div><footer>Created by <b style="color:#38bdf8">Akolo Hosea</b> • {SCHOOL_NAME}</footer></body></html>"""
+
+@app.route("/qr/<sid>")
+def qr(sid):
+    p = f"qr_cards/{sid}.png"
+    if session.get("admin"):
+        if not os.path.exists(p):
+            with db() as c:
+                r = c.execute("SELECT * FROM students WHERE student_id=?", (sid,)).fetchone()
+                if r: qrcode.make(f"{r['student_id']}|{r['name']}|{r['student_class']}").save(p)
+        if os.path.exists(p): return send_file(p, as_attachment=True)
+    return "Not found", 404
+
+@app.route("/download_all_qrs")
+def download_all_qrs():
+    if not session.get("admin"): return redirect("/")
+    mem = io.BytesIO()
+    with db() as c: rows = c.execute("SELECT * FROM students ORDER BY student_class, name").fetchall()
+    with zipfile.ZipFile(mem, "w", zipfile.ZIP_DEFLATED) as zf:
+        for r in rows:
+            p = f"qr_cards/{r['student_id']}.png"
+            if not os.path.exists(p): qrcode.make(f"{r['student_id']}|{r['name']}|{r['student_class']}").save(p)
+            zf.write(p, arcname=f"{r['student_class']}/{r['student_id']}_{r['name']}.png")
+    mem.seek(0)
+    return send_file(mem, mimetype="application/zip", as_attachment=True, download_name="YITSS_All_Student_QRs.zip")
+
+@app.route("/api/logs")
+def logs():
+    if not session.get("admin"): return jsonify([]), 403
+    cl = request.args.get("c", "ALL")
+    with db() as c: rows = c.execute("SELECT * FROM logs ORDER BY id DESC LIMIT 150" if cl=="ALL" else "SELECT * FROM logs WHERE student_class=? ORDER BY id DESC LIMIT 150", () if cl=="ALL" else (cl,)).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+@app.route("/export")
+def export():
+    if not session.get("admin"): return redirect("/")
+    td = datetime.now(WAT).strftime("%Y-%m-%d")
+    with db() as c: rows = c.execute("SELECT date,student_id,name,student_class,scanner_room,action,scan_time,status FROM logs WHERE date=?", (td,)).fetchall()
+    out = io.StringIO(); w = csv.writer(out); w.writerow(["Date","ID","Name","Class","Scanner","Movement","Time","Status"]); w.writerows(rows)
+    return Response(out.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f"attachment;filename=YITSS_attendance_{td}.csv"})
+
+@app.route("/logout")
+def logout(): session.clear(); return redirect("/")
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
