@@ -83,7 +83,10 @@ def api_scan():
         c.execute("INSERT INTO logs (date,student_id,name,student_class,action,scan_time,status,scanner_room) VALUES (?,?,?,?,?,?,?,?)", (d_str,sid,name,scls,act,t_str,st,p.get("room","Gate")))
     return jsonify({"ok":True,"status":st,"msg":f"✅ {name} ({scls})<br>{act} at {t_str} — [{st}]"})
 
-@app.route("/dashboard")
-def dashboard():
-    if not session.get("admin"): return redirect("/")
-    opts = "".join([f"<option value='{c}'>{c}</option>" for c in CLASSES])
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect("/")
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
