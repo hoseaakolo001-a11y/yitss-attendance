@@ -68,21 +68,57 @@ def home():
 def scanner():
     room = session.get("scanner_room")
     if not room: return redirect("/")
-    return f"""<!doctype html><html><head><title>{SCHOOL_NAME} Scanner ({room})</title>{CSS}<script src="https://unpkg.com"></script></head><body style="max-width:500px;margin:auto;text-align:center"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><span style="font-weight:800;color:#38bdf8">{SCHOOL_NAME} • {room}</span><a href="/logout" class="btn btn-dark" style="padding:6px 12px">Exit</a></div><div class="card"><div id="reader" style="width:100%"></div><div id="res" style="margin-top:14px;padding:14px;border-radius:10px;background:#1f2937;font-weight:700">Hold student QR code to camera...</div></div><footer>Created by <b style="color:#38bdf8">Akolo Hosea</b></footer><script>let busy=false;function onScan(t){{if(busy)return;busy=true;fetch('/api/scan',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{qr:t,room:"{room}"}})}}).then(r=>r.json()).then(d=>{{res.style.background=d.ok?(d.status==='LATE'?'#991b1b':'#166534'):'#7f1d1d';res.innerHTML=d.msg;setTimeout(()=>busy=false,3500)}})}}new Html5QrcodeScanner("reader",{{fps:10,qrbox:220}}).render(onScan);</script></body></html>"""
-
-@app.route("/api/scan", methods=["POST"])
-def api_scan():
-    p = request.get_json() or {}
-    try: sid, name, scls = p.get("qr","").strip().split("|")
-    except ValueError: return jsonify({"ok":False,"msg":"❌ Invalid QR Code"})
-    if scls not in CLASSES: return jsonify({"ok":False,"msg":f"❌ Invalid Class: {scls}"})
-    now = datetime.now(WAT); d_str, t_str = now.strftime("%Y-%m-%d"), now.strftime("%I:%M:%S %p")
-    with db() as c:
-        arr = c.execute("SELECT id FROM logs WHERE date=? AND student_id=? AND action='ARRIVAL'", (d_str, sid)).fetchone()
-        act, st = ("ARRIVAL", "EARLY" if now.time() <= LATE_CUTOFF else "LATE") if not arr else ("GOING HOME", "DEPARTED")
-        c.execute("INSERT INTO logs (date,student_id,name,student_class,action,scan_time,status,scanner_room) VALUES (?,?,?,?,?,?,?,?)", (d_str,sid,name,scls,act,t_str,st,p.get("room","Gate")))
-    return jsonify({"ok":True,"status":st,"msg":f"✅ {name} ({scls})<br>{act} at {t_str} — [{st}]"})
-
+    return f"""<!doctype html><html><head><title>{SCHOOL_NAME} Scanner ({room})</title>{CSS}
+    <script src="https://cloudflare.com"></script></head>
+    <body style="max-width:500px;margin:auto;text-align:center">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <span style="font-weight:800;color:#38bdf8">{SCHOOL_NAME} • {room}</span>
+        <a href="/logout" class="btn btn-dark" style="padding:6px 12px">Exit</a>
+      </div>
+      <div class="card">
+        <button id="startBtn" onclick="startCam()" class="btn-green" style="width:100%;margin-bottom:12px">📷 Turn On Camera</button>
+        <div id="reader" style="width:100%;min-height:260px;background:#000;border-radius:10px;overflow:hidden"></div>
+        <div id="res" style="margin-top:14px;padding:14px;border-radius:10px;background:#1f2937;font-weight:700">Tap 'Turn On Camera' above to scan QR codes</div>
+      </div>
+      <footer>Created by <b style="color:#38bdf8">Akolo Hosea</b></footer>
+      <script>
+        let busy = false;
+        function startCam() {{
+          if (typeof Html5Qrcode === 'undefined') {{
+            res.innerHTML = "❌ Scanner library failed to load. Check internet and refresh.";
+            return;
+          }}
+          document.getElementById('startBtn').style.display = 'none';
+          res.innerHTML = "Requesting camera access...";
+          const qr = new Html5Qrcode("reader");
+          qr.start(
+            {{ facingMode: "environment" }},
+            {{ fps: 10, qrbox: 220 }},
+            (txt) => {{
+              if (busy) return;
+              busy = true;
+              fetch('/api/scan', {{
+                method: 'POST',
+                headers: {{'Content-Type': 'application/json'}},
+                body: JSON.stringify({{ qr: txt, room: "{room}" }})
+              }})
+              .then(r => r.json())
+              .then(d => {{
+                res.style.background = d.ok ? (d.status === 'LATE' ? '#991b1b' : '#166534') : '#7f1d1d';
+                res.innerHTML = d.msg;
+                setTimeout(() => busy = false, 3500);
+              }});
+            }}
+          ).then(() => {{
+            res.innerHTML = "Ready! Hold student QR code in front of camera...";
+          }}).catch(err => {{
+            res.style.background = '#7f1d1d';
+            res.innerHTML = "❌ Camera Error: " + err;
+            document.getElementById('startBtn').style.display = 'inline-block';
+          }});
+        }}
+      </script>
+    </body></html>"""
 @app.route("/logout")
 def logout():
     session.clear()
