@@ -69,7 +69,7 @@ def scanner():
     room = session.get("scanner_room")
     if not room: return redirect("/")
     return f"""<!doctype html><html><head><title>{SCHOOL_NAME} Scanner ({room})</title>{CSS}
-    <script src="https://cloudflare.com"></script></head>
+    <script src="https://jsdelivr.net"></script></head>
     <body style="max-width:500px;margin:auto;text-align:center">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
         <span style="font-weight:800;color:#38bdf8">{SCHOOL_NAME} • {room}</span>
@@ -77,45 +77,56 @@ def scanner():
       </div>
       <div class="card">
         <button id="startBtn" onclick="startCam()" class="btn-green" style="width:100%;margin-bottom:12px">📷 Turn On Camera</button>
-        <div id="reader" style="width:100%;min-height:260px;background:#000;border-radius:10px;overflow:hidden"></div>
-        <div id="res" style="margin-top:14px;padding:14px;border-radius:10px;background:#1f2937;font-weight:700">Tap 'Turn On Camera' above to scan QR codes</div>
+        <video id="vid" playsinline style="width:100%;max-height:280px;background:#000;border-radius:10px;display:none"></video>
+        <canvas id="cnv" style="display:none"></canvas>
+        <div id="res" style="margin-top:14px;padding:14px;border-radius:10px;background:#1f2937;font-weight:700">Tap 'Turn On Camera' above to begin scanning</div>
       </div>
       <footer>Created by <b style="color:#38bdf8">Akolo Hosea</b></footer>
       <script>
         let busy = false;
-        function startCam() {{
-          if (typeof Html5Qrcode === 'undefined') {{
-            res.innerHTML = "❌ Scanner library failed to load. Check internet and refresh.";
-            return;
-          }}
-          document.getElementById('startBtn').style.display = 'none';
-          res.innerHTML = "Requesting camera access...";
-          const qr = new Html5Qrcode("reader");
-          qr.start(
-            {{ facingMode: "environment" }},
-            {{ fps: 10, qrbox: 220 }},
-            (txt) => {{
-              if (busy) return;
-              busy = true;
-              fetch('/api/scan', {{
-                method: 'POST',
-                headers: {{'Content-Type': 'application/json'}},
-                body: JSON.stringify({{ qr: txt, room: "{room}" }})
-              }})
-              .then(r => r.json())
-              .then(d => {{
-                res.style.background = d.ok ? (d.status === 'LATE' ? '#991b1b' : '#166534') : '#7f1d1d';
-                res.innerHTML = d.msg;
-                setTimeout(() => busy = false, 3500);
-              }});
-            }}
-          ).then(() => {{
+        const vid = document.getElementById('vid'), cnv = document.getElementById('cnv'), ctx = cnv.getContext('2d'), res = document.getElementById('res');
+        async function startCam() {{
+          try {{
+            const stream = await navigator.mediaDevices.getUserMedia({{ video: {{ facingMode: "environment" }} }});
+            vid.srcObject = stream;
+            await vid.play();
+            vid.style.display = 'block';
+            document.getElementById('startBtn').style.display = 'none';
             res.innerHTML = "Ready! Hold student QR code in front of camera...";
-          }}).catch(err => {{
+            const detector = ('BarcodeDetector' in window) ? new BarcodeDetector({{ formats: ['qr_code'] }}) : null;
+            async function tick() {{
+              if (vid.readyState === vid.HAVE_ENOUGH_DATA && !busy) {{
+                let code = null;
+                if (detector) {{
+                  const found = await detector.detect(vid);
+                  if (found.length) code = found[0].rawValue;
+                }} else if (typeof jsQR !== 'undefined') {{
+                  cnv.width = vid.videoWidth; cnv.height = vid.videoHeight;
+                  ctx.drawImage(vid, 0, 0, cnv.width, cnv.height);
+                  const img = ctx.getImageData(0, 0, cnv.width, cnv.height);
+                  const found = jsQR(img.data, img.width, img.height);
+                  if (found) code = found.data;
+                }}
+                if (code) {{
+                  busy = true;
+                  fetch('/api/scan', {{
+                    method: 'POST',
+                    headers: {{'Content-Type': 'application/json'}},
+                    body: JSON.stringify({{ qr: code, room: "{room}" }})
+                  }}).then(r => r.json()).then(d => {{
+                    res.style.background = d.ok ? (d.status === 'LATE' ? '#991b1b' : '#166534') : '#7f1d1d';
+                    res.innerHTML = d.msg;
+                    setTimeout(() => busy = false, 3500);
+                  }});
+                }}
+              }}
+              requestAnimationFrame(tick);
+            }}
+            requestAnimationFrame(tick);
+          }} catch (e) {{
             res.style.background = '#7f1d1d';
-            res.innerHTML = "❌ Camera Error: " + err;
-            document.getElementById('startBtn').style.display = 'inline-block';
-          }});
+            res.innerHTML = "❌ Camera Error: " + e.message;
+          }}
         }}
       </script>
     </body></html>"""
