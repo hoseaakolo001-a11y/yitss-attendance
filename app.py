@@ -68,8 +68,7 @@ def home():
 def scanner():
     room = session.get("scanner_room")
     if not room: return redirect("/")
-    return f"""<!doctype html><html><head><title>{SCHOOL_NAME} Scanner ({room})</title>{CSS}
-    <script src="https://jsdelivr.net"></script></head>
+    return f"""<!doctype html><html><head><title>{SCHOOL_NAME} Scanner ({room})</title>{CSS}</head>
     <body style="max-width:500px;margin:auto;text-align:center">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
         <span style="font-weight:800;color:#38bdf8">{SCHOOL_NAME} • {room}</span>
@@ -78,13 +77,12 @@ def scanner():
       <div class="card">
         <button id="startBtn" onclick="startCam()" class="btn-green" style="width:100%;margin-bottom:12px">📷 Turn On Camera</button>
         <video id="vid" playsinline style="width:100%;max-height:280px;background:#000;border-radius:10px;display:none"></video>
-        <canvas id="cnv" style="display:none"></canvas>
         <div id="res" style="margin-top:14px;padding:14px;border-radius:10px;background:#1f2937;font-weight:700">Tap 'Turn On Camera' above to begin scanning</div>
       </div>
       <footer>Created by <b style="color:#38bdf8">Akolo Hosea</b></footer>
       <script>
         let busy = false;
-        const vid = document.getElementById('vid'), cnv = document.getElementById('cnv'), ctx = cnv.getContext('2d'), res = document.getElementById('res');
+        const vid = document.getElementById('vid'), res = document.getElementById('res');
         async function startCam() {{
           try {{
             const stream = await navigator.mediaDevices.getUserMedia({{ video: {{ facingMode: "environment" }} }});
@@ -92,27 +90,22 @@ def scanner():
             await vid.play();
             vid.style.display = 'block';
             document.getElementById('startBtn').style.display = 'none';
+            if (!('BarcodeDetector' in window)) {{
+              res.style.background = '#92400e';
+              res.innerHTML = "⚠️ Camera is on, but please open this link in Google Chrome or Edge to scan QR codes.";
+              return;
+            }}
             res.innerHTML = "Ready! Hold student QR code in front of camera...";
-            const detector = ('BarcodeDetector' in window) ? new BarcodeDetector({{ formats: ['qr_code'] }}) : null;
+            const detector = new BarcodeDetector({{ formats: ['qr_code'] }});
             async function tick() {{
               if (vid.readyState === vid.HAVE_ENOUGH_DATA && !busy) {{
-                let code = null;
-                if (detector) {{
-                  const found = await detector.detect(vid);
-                  if (found.length) code = found[0].rawValue;
-                }} else if (typeof jsQR !== 'undefined') {{
-                  cnv.width = vid.videoWidth; cnv.height = vid.videoHeight;
-                  ctx.drawImage(vid, 0, 0, cnv.width, cnv.height);
-                  const img = ctx.getImageData(0, 0, cnv.width, cnv.height);
-                  const found = jsQR(img.data, img.width, img.height);
-                  if (found) code = found.data;
-                }}
-                if (code) {{
+                const found = await detector.detect(vid);
+                if (found.length) {{
                   busy = true;
                   fetch('/api/scan', {{
                     method: 'POST',
                     headers: {{'Content-Type': 'application/json'}},
-                    body: JSON.stringify({{ qr: code, room: "{room}" }})
+                    body: JSON.stringify({{ qr: found[0].rawValue, room: "{room}" }})
                   }}).then(r => r.json()).then(d => {{
                     res.style.background = d.ok ? (d.status === 'LATE' ? '#991b1b' : '#166534') : '#7f1d1d';
                     res.innerHTML = d.msg;
