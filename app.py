@@ -62,7 +62,7 @@ def home():
             session["scanner_room"] = request.form.get("room"); return redirect("/scanner")
         err = "Invalid login or Scanner PIN"
     opts = "".join([f"<option value='{c}'>{c}</option>" for c in CLASSES])
-    return f"<!doctype html><html><head><title>{SCHOOL_NAME} Attendance</title>{CSS}</head><body style='max-width:440px;margin:auto;padding-top:20px'><div id='inst'><span><b>Install {SCHOOL_NAME} App</b><br><small>Download to phone/PC</small></span><button onclick='installApp()'>Download</button></div><div style='text-align:center;margin-bottom:18px'><h1 style='margin:0;color:#38bdf8'>{SCHOOL_NAME} ATTENDANCE</h1><small style='color:#9ca3af'>JSS1 A–B • JSS2 A–B • JSS3 A–B • SS1 A–B • SS2 A–B • SS3 A</small></div>{f'<div class=\"card\" style=\"border-color:#ef4444;color:#fca5a5\">{err}</div>' if err else ''}<div class='card'><h3 style='margin-top:0;color:#4ade80'>📷 Classroom Mini Scanner</h3><form method='POST'><input type='hidden' name='role' value='scanner'><select name='room'>{opts}</select><input type='password' name='pin' placeholder='Scanner PIN (1234)' required><button class='btn-green' style='width:100%'>Open Mini QR Scanner</button></form></div><div class='card'><h3 style='margin-top:0;color:#38bdf8'>🔐 Admin Dashboard</h3><form method='POST'><input type='hidden' name='role' value='admin'><input name='u' placeholder='Admin Username' required><input type='password' name='p' type='password' placeholder='Admin Password' required><button style='width:100%'>Sign In</button></form></div><footer>Created by <b style='color:#38bdf8'>Akolo Hosea</b> • {SCHOOL_NAME}</footer></body></html>"
+    return f"<!doctype html><html><head><title>{SCHOOL_NAME} Attendance</title>{CSS}</head><body style='max-width:440px;margin:auto;padding-top:20px'><div id='inst'><span><b>Install {SCHOOL_NAME} App</b><br><small>Download to phone/PC</small></span><button onclick='installApp()'>Download</button></div><div style='text-align:center;margin-bottom:18px'><h1 style='margin:0;color:#38bdf8'>{SCHOOL_NAME} ATTENDANCE</h1><small style='color:#9ca3af'>JSS1 A–B • JSS2 A–B • JSS3 A–B • SS1 A–B • SS2 A–B • SS3 A</small></div>{f'<div class=\"card\" style=\"border-color:#ef4444;color:#fca5a5\">{err}</div>' if err else ''}<div class='card'><h3 style='margin-top:0;color:#4ade80'>📷 Classroom Mini Scanner</h3><form method='POST'><input type='hidden' name='role' value='scanner'><select name='room'>{opts}</select><input type='password' name='pin' placeholder='Scanner PIN (1234)' required><button class='btn-green' style='width:100%'>Open Mini QR Scanner</button></form></div><div class='card'><h3 style='margin-top:0;color:#38bdf8'>🔐 Admin Dashboard</h3><form method='POST'><input type='hidden' name='role' value='admin'><input name='u' placeholder='Admin Username' required><input name='p' type='password' placeholder='Admin Password' required><button style='width:100%'>Sign In</button></form></div><footer>Created by <b style='color:#38bdf8'>Akolo Hosea</b> • {SCHOOL_NAME}</footer></body></html>"
 
 @app.route("/scanner")
 def scanner():
@@ -123,10 +123,19 @@ def scanner():
         }}
       </script>
     </body></html>"""
-@app.route("/logout")
-def logout():
-    session.clear()
-    return redirect("/")
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+@app.route("/api/scan", methods=["POST"])
+def api_scan():
+    p = request.get_json() or {}
+    try: sid, name, scls = p.get("qr","").strip().split("|")
+    except ValueError: return jsonify({"ok":False,"msg":"❌ Invalid QR Code"})
+    if scls not in CLASSES: return jsonify({"ok":False,"msg":f"❌ Invalid Class: {scls}"})
+    now = datetime.now(WAT); d_str, t_str = now.strftime("%Y-%m-%d"), now.strftime("%I:%M:%S %p")
+    with db() as c:
+        arr = c.execute("SELECT id FROM logs WHERE date=? AND student_id=? AND action='ARRIVAL'", (d_str, sid)).fetchone()
+        act, st = ("ARRIVAL", "EARLY" if now.time() <= LATE_CUTOFF else "LATE") if not arr else ("GOING HOME", "DEPARTED")
+        c.execute("INSERT INTO logs (date,student_id,name,student_class,action,scan_time,status,scanner_room) VALUES (?,?,?,?,?,?,?,?)", (d_str,sid,name,scls,act,t_str,st,p.get("room","Gate")))
+    return jsonify({"ok":True,"status":st,"msg":f"✅ {name} ({scls})<br>{act} at {t_str} — [{st}]"})
+
+@app.route("/dashboard")
+def dashboard():
